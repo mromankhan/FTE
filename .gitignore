@@ -1,0 +1,23 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets - NEVER commit
+.env
+credentials.json
+token.json
+**/client_secret*.json
+
+# Logs (may contain sensitive data)
+AI_Employee_Vault/Logs/
+
+# OS files
+.DS_Store
+Thumbs.db

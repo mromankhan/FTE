@@ -1,0 +1,10 @@
+[project]
+name = "ai-employee"
+version = "0.1.0"
+description = "Personal AI Employee - Autonomous Digital FTE powered by Claude Code and Obsidian"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "python-dotenv>=1.2.1",
+    "watchdog>=6.0.0",
+]
