@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "email": {
+      "command": "node",
+      "args": ["mcp-servers/email-mcp/index.js"],
+      "env": {
+        "GMAIL_CREDENTIALS_PATH": "./credentials/credentials.json",
+        "GMAIL_TOKEN_PATH": "./credentials/token.json",
+        "DRY_RUN": "true"
+      }
+    }
+  }
+}

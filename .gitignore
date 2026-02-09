@@ -20,6 +20,13 @@ gmail_state.json
 # Logs (may contain sensitive data)
 AI_Employee_Vault/Logs/
 
+# Node modules
+node_modules/
+
+# Playwright sessions (contain auth tokens)
+**/whatsapp_session/
+**/linkedin_session/
+
 # OS files
 .DS_Store
 Thumbs.db
