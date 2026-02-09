@@ -11,9 +11,11 @@ wheels/
 
 # Secrets - NEVER commit
 .env
+credentials/
 credentials.json
 token.json
 **/client_secret*.json
+gmail_state.json
 
 # Logs (may contain sensitive data)
 AI_Employee_Vault/Logs/

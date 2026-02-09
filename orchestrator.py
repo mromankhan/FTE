@@ -25,6 +25,8 @@ load_dotenv()
 VAULT_PATH = Path(os.getenv("VAULT_PATH", "./AI_Employee_Vault"))
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() == "true"
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "30"))
+CLAUDE_TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT", "300"))
+PROJECT_ROOT = Path(__file__).parent.resolve()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -76,11 +78,24 @@ def get_approved_actions() -> list[Path]:
     return sorted(approved.glob("*.md"))
 
 
-def trigger_claude(task_file: Path):
-    """Trigger Claude Code to process a task file.
+def _log_claude_output(task_name: str, stdout: str, stderr: str, returncode: int):
+    """Write Claude's full output to the Logs folder for audit trail."""
+    logs_dir = VAULT_PATH / "Logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
 
-    Claude reads the task, the Company Handbook, and creates a plan.
-    """
+    log_file = logs_dir / f"claude_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{task_name}.txt"
+    content = (
+        f"Task: {task_name}\n"
+        f"Timestamp: {datetime.now().isoformat()}\n"
+        f"Return Code: {returncode}\n"
+        f"{'=' * 60}\nSTDOUT:\n{stdout}\n"
+        f"{'=' * 60}\nSTDERR:\n{stderr}\n"
+    )
+    log_file.write_text(content, encoding="utf-8")
+
+
+def trigger_claude(task_file: Path):
+    """Trigger Claude Code to process a task file using Agent Skills."""
     logger.info(f"Processing task: {task_file.name}")
 
     # Move to In_Progress
@@ -91,29 +106,7 @@ def trigger_claude(task_file: Path):
     shutil.move(str(task_file), str(dest))
     logger.info(f"Moved to In_Progress: {dest.name}")
 
-    # Build the prompt for Claude
-    handbook = VAULT_PATH / "Company_Handbook.md"
-    handbook_text = ""
-    if handbook.exists():
-        handbook_text = handbook.read_text(encoding="utf-8")
-
     task_content = dest.read_text(encoding="utf-8")
-
-    prompt = f"""You are an AI Employee. Read the following task and company handbook, then:
-1. Analyze what needs to be done
-2. Create a plan file in the Plans folder
-3. If any external action is needed, create an approval request in Pending_Approval
-4. Update Dashboard.md with the current status
-
-## Company Handbook
-{handbook_text}
-
-## Task to Process
-File: {dest.name}
-{task_content}
-
-Work within the vault at: {VAULT_PATH.resolve()}
-"""
 
     if DRY_RUN:
         logger.info(f"[DRY RUN] Would send to Claude Code:")
@@ -152,32 +145,58 @@ source: {dest.name}
         logger.info(f"[DRY RUN] Moved to Done: {dest.name}")
 
     else:
-        # PRODUCTION: Actually call Claude Code
+        # PRODUCTION: Call Claude Code with Agent Skills
+        # Prompt references the task-processing skill; Claude discovers skills
+        # from .claude/skills/ in the project root (cwd)
+        vault_abs = VAULT_PATH.resolve()
+        prompt = (
+            f"You are an AI Employee. Use your task-processing skill to process this task.\n\n"
+            f"Task file: {dest.resolve()}\n"
+            f"Vault path: {vault_abs}\n\n"
+            f"Read the Company_Handbook.md in the vault for rules of engagement.\n\n"
+            f"## Task Content\n{task_content}\n\n"
+            f"After completing all steps, output TASK_COMPLETE on its own line."
+        )
+
+        cmd = [
+            "claude",
+            "--print",
+            "--dangerously-skip-permissions",
+            "-p", prompt,
+        ]
+
         try:
             result = subprocess.run(
-                ["claude", "--print", "--dangerously-skip-permissions", "-p", prompt],
+                cmd,
                 capture_output=True,
                 text=True,
-                timeout=120,
-                cwd=str(VAULT_PATH.resolve()),
+                timeout=CLAUDE_TIMEOUT,
+                cwd=str(PROJECT_ROOT),  # Project root so .claude/skills/ is discovered
             )
+
+            _log_claude_output(dest.name, result.stdout, result.stderr, result.returncode)
 
             if result.returncode == 0:
-                logger.info(f"Claude processed task successfully: {dest.name}")
-                logger.info(f"Claude output: {result.stdout[:500]}")
+                logger.info(f"Claude processed task: {dest.name}")
 
-                # Move to Done
-                done = VAULT_PATH / "Done"
-                done.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(dest), str(done / dest.name))
+                if "TASK_COMPLETE" in result.stdout:
+                    done = VAULT_PATH / "Done"
+                    done.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(dest), str(done / dest.name))
+                    logger.info(f"Task completed and moved to Done: {dest.name}")
+                else:
+                    logger.warning(
+                        f"Claude did not signal TASK_COMPLETE for: {dest.name}. "
+                        f"Task remains in In_Progress for review."
+                    )
             else:
-                logger.error(f"Claude error: {result.stderr}")
+                logger.error(f"Claude exited with code {result.returncode}: {result.stderr[:500]}")
         except subprocess.TimeoutExpired:
-            logger.error(f"Claude timed out processing: {dest.name}")
+            logger.error(f"Claude timed out after {CLAUDE_TIMEOUT}s processing: {dest.name}")
         except FileNotFoundError:
-            logger.error(
-                "Claude Code CLI not found. Make sure 'claude' is in your PATH."
-            )
+            logger.error("Claude Code CLI not found. Ensure 'claude' is in PATH.")
+        except Exception as e:
+            logger.error(f"Unexpected error calling Claude: {e}")
 
     log_action(
         "task_processed",
